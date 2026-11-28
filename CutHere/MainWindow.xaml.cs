@@ -40,7 +40,6 @@ public partial class MainWindow : Window
         {
             if (_clips.Any(c => string.Equals(c.SourcePath, path, StringComparison.OrdinalIgnoreCase)))
                 continue;
-
             var extension = Path.GetExtension(path).ToLowerInvariant();
             var isAudio = extension is ".mp3" or ".wav" or ".m4a" or ".aac" or ".wma" or ".flac" or ".ogg";
             _clips.Add(new MediaClip
@@ -52,7 +51,6 @@ public partial class MainWindow : Window
             });
             added++;
         }
-
         StatusLabel.Text = added == 0 ? "No new supported files were added." : $"Imported {added} media file(s).";
         if (TimelineGrid.SelectedItem is null && _clips.Count > 0)
             TimelineGrid.SelectedIndex = 0;
@@ -62,7 +60,6 @@ public partial class MainWindow : Window
     {
         if (TimelineGrid.SelectedItem is not MediaClip clip)
             return;
-
         SelectedClipLabel.Text = clip.DisplayName;
         PreviewHint.Visibility = Visibility.Visible;
         PreviewPlayer.Stop();
@@ -84,6 +81,8 @@ public partial class MainWindow : Window
         if (PreviewPlayer.NaturalDuration.HasTimeSpan && TimelineGrid.SelectedItem is MediaClip clip)
         {
             clip.DurationText = PreviewPlayer.NaturalDuration.TimeSpan.ToString(@"mm\:ss");
+            if (clip.EndSeconds <= 0)
+                clip.EndSeconds = PreviewPlayer.NaturalDuration.TimeSpan.TotalSeconds;
             TimelineGrid.Items.Refresh();
             DurationLabel.Text = clip.DurationText;
         }
@@ -162,16 +161,22 @@ public partial class MainWindow : Window
             if (document is null)
                 throw new InvalidDataException("The project file is empty or invalid.");
             _clips.Clear();
-            foreach (var item in document.MediaFiles.Where(File.Exists))
+            var savedClips = document.Clips.Count > 0
+                ? document.Clips
+                : document.MediaFiles.Select(path => new ProjectClip { SourcePath = path }).ToList();
+            foreach (var item in savedClips.Where(item => File.Exists(item.SourcePath)))
             {
-                var extension = Path.GetExtension(item).ToLowerInvariant();
+                var extension = Path.GetExtension(item.SourcePath).ToLowerInvariant();
                 var isAudio = extension is ".mp3" or ".wav" or ".m4a" or ".aac" or ".wma" or ".flac" or ".ogg";
                 _clips.Add(new MediaClip
                 {
                     Index = _clips.Count + 1,
-                    DisplayName = Path.GetFileName(item),
-                    SourcePath = item,
-                    MediaType = isAudio ? "Audio" : "Video"
+                    DisplayName = Path.GetFileName(item.SourcePath),
+                    SourcePath = item.SourcePath,
+                    MediaType = isAudio ? "Audio" : "Video",
+                    StartSeconds = item.StartSeconds,
+                    EndSeconds = item.EndSeconds,
+                    RotationDegrees = item.RotationDegrees
                 });
             }
             _projectPath = dialog.FileName;
@@ -188,7 +193,6 @@ public partial class MainWindow : Window
     }
 
     private void SaveProject_Click(object sender, RoutedEventArgs e) => SaveProject(saveAs: false);
-
     private void SaveProjectAs_Click(object sender, RoutedEventArgs e) => SaveProject(saveAs: true);
 
     private void SaveProject(bool saveAs)
@@ -207,9 +211,18 @@ public partial class MainWindow : Window
             _projectPath = dialog.FileName;
         }
 
+        TimelineGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        TimelineGrid.CommitEdit(DataGridEditingUnit.Row, true);
         var document = new ProjectDocument
         {
             MediaFiles = _clips.Select(c => c.SourcePath).ToList(),
+            Clips = _clips.Select(c => new ProjectClip
+            {
+                SourcePath = c.SourcePath,
+                StartSeconds = c.StartSeconds,
+                EndSeconds = c.EndSeconds,
+                RotationDegrees = c.RotationDegrees
+            }).ToList(),
             AspectRatioIndex = Math.Max(0, AspectRatioBox.SelectedIndex),
             ResolutionIndex = Math.Max(0, ResolutionBox.SelectedIndex)
         };
@@ -234,20 +247,18 @@ public partial class MainWindow : Window
             return;
         }
 
+        TimelineGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        TimelineGrid.CommitEdit(DataGridEditingUnit.Row, true);
         var dialog = new SaveFileDialog
         {
-            Title = "Export MP4 video",
-            Filter = "MP4 video|*.mp4",
-            DefaultExt = ".mp4",
-            AddExtension = true,
-            FileName = "CutHere-Export.mp4",
-            OverwritePrompt = true
+            Title = "Export MP4 video", Filter = "MP4 video|*.mp4", DefaultExt = ".mp4",
+            AddExtension = true, FileName = "CutHere-Export.mp4", OverwritePrompt = true
         };
         if (dialog.ShowDialog(this) != true)
             return;
 
         var (width, height) = GetOutputSize();
-        var sources = _clips.Select(clip => clip.SourcePath).ToArray();
+        var sources = _clips.Select(clip => new ExportClip(clip.SourcePath, clip.StartSeconds, clip.EndSeconds, clip.RotationDegrees)).ToArray();
         _exportCancellation = new CancellationTokenSource();
         ExportButton.IsEnabled = false;
         CancelExportButton.IsEnabled = true;
