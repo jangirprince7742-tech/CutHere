@@ -2,7 +2,7 @@ namespace CutHere.Models;
 
 public sealed class ProjectDocument
 {
-    public int SchemaVersion { get; set; } = 2;
+    public int SchemaVersion { get; set; } = 3;
     // Retained for compatibility with projects created by the first MVP.
     public List<string> MediaFiles { get; set; } = [];
     public List<ProjectClip> Clips { get; set; } = [];
@@ -16,4 +16,8 @@ public sealed class ProjectClip
     public double StartSeconds { get; set; }
     public double EndSeconds { get; set; }
     public int RotationDegrees { get; set; }
+    public double CropX { get; set; }
+    public double CropY { get; set; }
+    public double CropWidth { get; set; } = 1;
+    public double CropHeight { get; set; } = 1;
 }

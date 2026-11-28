@@ -6,7 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace CutHere.Services;
 
-public sealed record ExportClip(string SourcePath, double StartSeconds, double EndSeconds, int RotationDegrees);
+public sealed record ExportClip(string SourcePath, double StartSeconds, double EndSeconds, int RotationDegrees,
+    double CropX = 0, double CropY = 0, double CropWidth = 1, double CropHeight = 1);
 
 public sealed class FfmpegExporter
 {
@@ -20,13 +21,8 @@ public sealed class FfmpegExporter
         _ffprobe = ResolveExecutable("ffprobe.exe", "ffprobe");
     }
 
-    public async Task ExportAsync(
-        IReadOnlyList<ExportClip> sourceClips,
-        string outputPath,
-        int width,
-        int height,
-        IProgress<double>? progress,
-        CancellationToken cancellationToken)
+    public async Task ExportAsync(IReadOnlyList<ExportClip> sourceClips, string outputPath, int width, int height,
+        IProgress<double>? progress, CancellationToken cancellationToken)
     {
         if (sourceClips.Count == 0)
             throw new InvalidOperationException("Import at least one video or audio file before exporting.");
@@ -44,7 +40,17 @@ public sealed class FfmpegExporter
             var end = clip.EndSeconds <= 0 ? probed.Duration.TotalSeconds : Math.Min(clip.EndSeconds, probed.Duration.TotalSeconds);
             if (!double.IsFinite(start) || !double.IsFinite(end) || start >= end)
                 throw new InvalidDataException($"Invalid trim range for '{Path.GetFileName(clip.SourcePath)}'. End time must be greater than start time and within the clip duration.");
-            media.Add(probed with { StartSeconds = start, Duration = TimeSpan.FromSeconds(end - start), RotationDegrees = NormalizeRotation(clip.RotationDegrees) });
+            ValidateCrop(clip);
+            media.Add(probed with
+            {
+                StartSeconds = start,
+                Duration = TimeSpan.FromSeconds(end - start),
+                RotationDegrees = NormalizeRotation(clip.RotationDegrees),
+                CropX = clip.CropX,
+                CropY = clip.CropY,
+                CropWidth = clip.CropWidth,
+                CropHeight = clip.CropHeight
+            });
         }
 
         var totalDuration = media.Sum(item => item.Duration.TotalSeconds);
@@ -52,7 +58,6 @@ public sealed class FfmpegExporter
         Directory.CreateDirectory(outputDirectory);
         var tempDirectory = Path.Combine(Path.GetTempPath(), "CutHere-Export-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDirectory);
-
         try
         {
             var completedSeconds = 0d;
@@ -64,25 +69,18 @@ public sealed class FfmpegExporter
                 var segment = Path.Combine(tempDirectory, $"segment-{index:D5}.mp4");
                 segments.Add(segment);
                 var segmentDuration = item.Duration.TotalSeconds;
-                var args = BuildSegmentArguments(item, segment, width, height);
                 var startSeconds = completedSeconds;
-                await RunFfmpegAsync(args, segmentDuration, time =>
+                await RunFfmpegAsync(BuildSegmentArguments(item, segment, width, height), segmentDuration, time =>
                 {
-                    var percent = (startSeconds + Math.Min(time, segmentDuration)) / totalDuration * 95d;
-                    progress?.Report(Math.Clamp(percent, 0, 95));
+                    progress?.Report(Math.Clamp((startSeconds + Math.Min(time, segmentDuration)) / totalDuration * 95d, 0, 95));
                 }, cancellationToken);
                 completedSeconds += segmentDuration;
             }
-
             cancellationToken.ThrowIfCancellationRequested();
             var concatFile = Path.Combine(tempDirectory, "concat-list.txt");
             await File.WriteAllLinesAsync(concatFile, segments.Select(path => "file '" + EscapeConcatPath(path) + "'"), cancellationToken);
-            var concatArgs = new List<string>
-            {
-                "-hide_banner", "-y", "-f", "concat", "-safe", "0", "-i", concatFile,
-                "-c", "copy", "-movflags", "+faststart", outputPath
-            };
-            await RunFfmpegAsync(concatArgs, 0, _ => { }, cancellationToken);
+            await RunFfmpegAsync(["-hide_banner", "-y", "-f", "concat", "-safe", "0", "-i", concatFile,
+                "-c", "copy", "-movflags", "+faststart", outputPath], 0, _ => { }, cancellationToken);
             progress?.Report(100);
         }
         catch
@@ -105,9 +103,7 @@ public sealed class FfmpegExporter
             args.AddRange(["-map", "1:v:0", "-map", "0:a:0"]);
         }
         else if (media.HasAudio)
-        {
             args.AddRange(["-map", "0:v:0", "-map", "0:a:0"]);
-        }
         else
         {
             args.AddRange(["-f", "lavfi", "-t", FormatSeconds(media.Duration.TotalSeconds), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]);
@@ -117,6 +113,8 @@ public sealed class FfmpegExporter
         if (media.HasVideo)
         {
             var filters = new List<string>();
+            if (media.CropWidth < 0.999999 || media.CropHeight < 0.999999 || media.CropX > 0 || media.CropY > 0)
+                filters.Add($"crop=iw*{FormatSeconds(media.CropWidth)}:ih*{FormatSeconds(media.CropHeight)}:iw*{FormatSeconds(media.CropX)}:ih*{FormatSeconds(media.CropY)}");
             filters.AddRange(media.RotationDegrees switch
             {
                 90 => ["transpose=clock"],
@@ -129,45 +127,32 @@ public sealed class FfmpegExporter
             filters.Add("setsar=1");
             args.AddRange(["-vf", string.Join(',', filters)]);
         }
-
-        args.AddRange([
-            "-t", FormatSeconds(media.Duration.TotalSeconds), "-r", "30",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
-            "-shortest", "-movflags", "+faststart", output
-        ]);
+        args.AddRange(["-t", FormatSeconds(media.Duration.TotalSeconds), "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest", "-movflags", "+faststart", output]);
         return args;
     }
 
     private async Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellationToken)
     {
-        var args = new List<string> { "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path };
-        var result = await RunProcessAsync(_ffprobe, args, cancellationToken);
+        var result = await RunProcessAsync(_ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path], cancellationToken);
         if (result.ExitCode != 0)
             throw new InvalidDataException($"FFprobe could not read '{Path.GetFileName(path)}'. {result.Error.Trim()}");
-
         using var document = JsonDocument.Parse(result.Output);
         var root = document.RootElement;
-        var duration = root.TryGetProperty("format", out var format) &&
-                       format.TryGetProperty("duration", out var durationElement) &&
-                       double.TryParse(durationElement.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-            ? TimeSpan.FromSeconds(seconds)
-            : TimeSpan.Zero;
+        var duration = root.TryGetProperty("format", out var format) && format.TryGetProperty("duration", out var value) &&
+                       double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
         var hasVideo = false;
         var hasAudio = false;
         if (root.TryGetProperty("streams", out var streams))
-        {
             foreach (var stream in streams.EnumerateArray())
-            {
-                if (!stream.TryGetProperty("codec_type", out var type))
-                    continue;
-                hasVideo |= type.GetString() == "video";
-                hasAudio |= type.GetString() == "audio";
-            }
-        }
+                if (stream.TryGetProperty("codec_type", out var type))
+                {
+                    hasVideo |= type.GetString() == "video";
+                    hasAudio |= type.GetString() == "audio";
+                }
         if (duration <= TimeSpan.Zero || (!hasVideo && !hasAudio))
             throw new InvalidDataException($"'{Path.GetFileName(path)}' has no supported audio/video stream or a readable duration.");
-        return new MediaInfo(path, duration, hasVideo, hasAudio, 0, 0, 0);
+        return new MediaInfo(path, duration, hasVideo, hasAudio, 0, 0, 0, 0, 1, 1);
     }
 
     private async Task RunFfmpegAsync(IReadOnlyList<string> arguments, double duration, Action<double> onTime, CancellationToken cancellationToken)
@@ -177,39 +162,25 @@ public sealed class FfmpegExporter
         args.RemoveAt(args.Count - 1);
         args.AddRange(["-progress", "pipe:1", "-nostats", outputPath]);
         using var process = new Process { StartInfo = CreateStartInfo(_ffmpeg, args), EnableRaisingEvents = true };
-        if (!process.Start())
-            throw new InvalidOperationException("Could not start FFmpeg.");
-        using var registration = cancellationToken.Register(() =>
-        {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
-        });
+        if (!process.Start()) throw new InvalidOperationException("Could not start FFmpeg.");
+        using var registration = cancellationToken.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } });
         var stderrTask = process.StandardError.ReadToEndAsync();
         while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
         {
             var match = ProgressTime.Match(line);
-            if (match.Success && duration > 0 && long.TryParse(match.Groups[1].Value, out var microseconds))
-                onTime(microseconds / 1_000_000d);
+            if (match.Success && duration > 0 && long.TryParse(match.Groups[1].Value, out var microseconds)) onTime(microseconds / 1_000_000d);
         }
         await process.WaitForExitAsync(cancellationToken);
         var error = await stderrTask;
         cancellationToken.ThrowIfCancellationRequested();
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"FFmpeg export failed (code {process.ExitCode}).\n{Tail(error, 1800)}");
+        if (process.ExitCode != 0) throw new InvalidOperationException($"FFmpeg export failed (code {process.ExitCode}).\n{Tail(error, 1800)}");
     }
 
     private static async Task<ProcessResult> RunProcessAsync(string executable, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         using var process = new Process { StartInfo = CreateStartInfo(executable, arguments) };
-        if (!process.Start())
-            throw new InvalidOperationException($"Could not start {Path.GetFileName(executable)}.");
-        using var registration = cancellationToken.Register(() =>
-        {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
-        });
+        if (!process.Start()) throw new InvalidOperationException($"Could not start {Path.GetFileName(executable)}.");
+        using var registration = cancellationToken.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } });
         var outputTask = process.StandardOutput.ReadToEndAsync();
         var errorTask = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync(cancellationToken);
@@ -222,8 +193,7 @@ public sealed class FfmpegExporter
     private static ProcessStartInfo CreateStartInfo(string executable, IEnumerable<string> arguments)
     {
         var info = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-        foreach (var argument in arguments)
-            info.ArgumentList.Add(argument);
+        foreach (var argument in arguments) info.ArgumentList.Add(argument);
         return info;
     }
 
@@ -233,32 +203,26 @@ public sealed class FfmpegExporter
         return candidates.FirstOrDefault(File.Exists) ?? commandName;
     }
 
+    private static void ValidateCrop(ExportClip clip)
+    {
+        if (!double.IsFinite(clip.CropX) || !double.IsFinite(clip.CropY) || !double.IsFinite(clip.CropWidth) || !double.IsFinite(clip.CropHeight) ||
+            clip.CropX < 0 || clip.CropY < 0 || clip.CropWidth <= 0 || clip.CropHeight <= 0 || clip.CropX + clip.CropWidth > 1.000001 || clip.CropY + clip.CropHeight > 1.000001)
+            throw new InvalidDataException($"Crop values for '{Path.GetFileName(clip.SourcePath)}' must stay within the 0..1 source-frame bounds.");
+    }
+
     private static int NormalizeRotation(int degrees)
     {
-        var normalized = ((degrees % 360) + 360) % 360;
-        if (normalized is not (0 or 90 or 180 or 270))
-            throw new InvalidDataException("Rotation must be 0, 90, 180, or 270 degrees.");
-        return normalized;
+        var value = ((degrees % 360) + 360) % 360;
+        if (value is not (0 or 90 or 180 or 270)) throw new InvalidDataException("Rotation must be 0, 90, 180, or 270 degrees.");
+        return value;
     }
 
-    private static string FormatSeconds(double seconds) => seconds.ToString("0.###", CultureInfo.InvariantCulture);
+    private static string FormatSeconds(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
     private static string EscapeConcatPath(string path) => path.Replace("'", "'\\''", StringComparison.Ordinal);
     private static string Tail(string value, int length) => value.Length <= length ? value : value[^length..];
+    private static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    private static void TryDeleteDirectory(string path) { try { if (Directory.Exists(path)) Directory.Delete(path, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
 
-    private static void TryDelete(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
-
-    private sealed record MediaInfo(string Path, TimeSpan Duration, bool HasVideo, bool HasAudio, double StartSeconds, int RotationDegrees, int Reserved);
+    private sealed record MediaInfo(string Path, TimeSpan Duration, bool HasVideo, bool HasAudio, double StartSeconds, int RotationDegrees, double CropX, double CropY, double CropWidth, double CropHeight);
     private sealed record ProcessResult(int ExitCode, string Output, string Error);
 }
