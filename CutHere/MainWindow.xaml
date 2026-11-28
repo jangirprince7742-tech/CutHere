@@ -18,7 +18,7 @@
       <Button Content="Open project" Click="OpenProject_Click" />
       <Button Content="Save" Click="SaveProject_Click" />
       <Button Content="Import media" Click="ImportMedia_Click" />
-      <Button Content="Export MP4" Background="{StaticResource AccentBrush}" Click="Export_Click" />
+      <Button x:Name="ExportButton" Content="Export MP4" Background="{StaticResource AccentBrush}" Click="Export_Click" />
     </DockPanel>
 
     <Grid Grid.Row="1">
@@ -58,7 +58,7 @@
           </ComboBox>
           <TextBlock Text="Current clip" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,8" />
           <TextBlock x:Name="SelectedClipLabel" Text="No clip selected" TextWrapping="Wrap" Foreground="#AEB4C0" />
-          <TextBlock Text="Timeline foundation is ready for clip editing and export milestones." TextWrapping="Wrap"
+          <TextBlock Text="Export transcodes and joins clips in timeline order. Different aspect ratios are fitted with black padding." TextWrapping="Wrap"
                      Foreground="#AEB4C0" Margin="0,18,0,0" />
         </StackPanel>
       </Border>
@@ -93,7 +93,13 @@
       </Grid>
     </Border>
 
-    <TextBlock x:Name="StatusLabel" Grid.Row="3" Text="Ready · Drop video/audio files anywhere in the window to import"
-               Foreground="#AEB4C0" Margin="4,8,4,0" />
+    <DockPanel Grid.Row="3" Margin="4,8,4,0">
+      <Button x:Name="CancelExportButton" DockPanel.Dock="Right" Content="Cancel export" IsEnabled="False"
+              Visibility="Visible" Click="CancelExport_Click" />
+      <ProgressBar x:Name="ExportProgress" DockPanel.Dock="Right" Width="180" Height="14" Margin="8,0"
+                   Minimum="0" Maximum="100" Visibility="Collapsed" VerticalAlignment="Center" />
+      <TextBlock x:Name="StatusLabel" Text="Ready · Drop video/audio files anywhere in the window to import"
+                 Foreground="#AEB4C0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+    </DockPanel>
   </Grid>
 </Window>

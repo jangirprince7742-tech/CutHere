@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 using CutHere.Models;
+using CutHere.Services;
 
 namespace CutHere;
 
@@ -12,6 +13,7 @@ public partial class MainWindow : Window
 {
     private readonly ObservableCollection<MediaClip> _clips = [];
     private string? _projectPath;
+    private CancellationTokenSource? _exportCancellation;
 
     public MainWindow()
     {
@@ -222,12 +224,79 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Export_Click(object sender, RoutedEventArgs e)
+    private async void Export_Click(object sender, RoutedEventArgs e)
     {
-        MessageBox.Show(this,
-            "The app shell, media import, preview, timeline ordering, and project save/load are in place. MP4 rendering with FFmpeg is the next implementation milestone; export is not available yet.",
-            "Export milestone", MessageBoxButton.OK, MessageBoxImage.Information);
+        if (_exportCancellation is not null)
+            return;
+        if (_clips.Count == 0)
+        {
+            MessageBox.Show(this, "Import at least one video or audio file before exporting.", "Export MP4", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Export MP4 video",
+            Filter = "MP4 video|*.mp4",
+            DefaultExt = ".mp4",
+            AddExtension = true,
+            FileName = "CutHere-Export.mp4",
+            OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        var (width, height) = GetOutputSize();
+        var sources = _clips.Select(clip => clip.SourcePath).ToArray();
+        _exportCancellation = new CancellationTokenSource();
+        ExportButton.IsEnabled = false;
+        CancelExportButton.IsEnabled = true;
+        ExportProgress.Value = 0;
+        ExportProgress.Visibility = Visibility.Visible;
+        var progress = new Progress<double>(value =>
+        {
+            ExportProgress.Value = value;
+            StatusLabel.Text = $"Exporting MP4 · {value:0}%";
+        });
+
+        try
+        {
+            var exporter = new FfmpegExporter();
+            await exporter.ExportAsync(sources, dialog.FileName, width, height, progress, _exportCancellation.Token);
+            StatusLabel.Text = $"Export complete: {dialog.FileName}";
+            MessageBox.Show(this, $"Your MP4 was exported successfully:\n{dialog.FileName}", "Export complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusLabel.Text = "Export cancelled.";
+        }
+        catch (Exception ex)
+        {
+            StatusLabel.Text = "Export failed.";
+            MessageBox.Show(this, $"Could not export MP4.\n\n{ex.Message}\n\nInstall FFmpeg and FFprobe, or place ffmpeg.exe and ffprobe.exe in the app folder (or its tools folder), then try again.",
+                "Export failed", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            _exportCancellation.Dispose();
+            _exportCancellation = null;
+            ExportButton.IsEnabled = true;
+            CancelExportButton.IsEnabled = false;
+        }
     }
+
+    private (int Width, int Height) GetOutputSize()
+    {
+        var resolution = ResolutionBox.SelectedIndex == 0 ? 720 : 1080;
+        return AspectRatioBox.SelectedIndex switch
+        {
+            1 => (resolution, resolution),
+            2 => (resolution * 16 / 9, resolution),
+            _ => (resolution * 9 / 16, resolution)
+        };
+    }
+
+    private void CancelExport_Click(object sender, RoutedEventArgs e) => _exportCancellation?.Cancel();
 
     private void Window_PreviewDragOver(object sender, DragEventArgs e)
     {
