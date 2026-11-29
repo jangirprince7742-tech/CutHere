@@ -91,27 +91,21 @@ public partial class MainWindow : Window
     private void SplitClip_Click(object sender, RoutedEventArgs e)
     {
         if (TimelineGrid.SelectedItem is not MediaClip clip || !PreviewPlayer.NaturalDuration.HasTimeSpan)
-        {
-            StatusLabel.Text = "Select a video clip and wait for preview to load before splitting.";
-            return;
-        }
-        TimelineGrid.CommitEdit(DataGridEditingUnit.Cell, true);
-        TimelineGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        { StatusLabel.Text = "Select a video clip and wait for preview to load before splitting."; return; }
+        CommitTimelineEdits();
         var splitAt = PreviewPlayer.Position.TotalSeconds;
         var start = clip.StartSeconds;
         var end = clip.EndSeconds > 0 ? clip.EndSeconds : PreviewPlayer.NaturalDuration.TimeSpan.TotalSeconds;
         if (splitAt <= start + 0.05 || splitAt >= end - 0.05)
-        {
-            StatusLabel.Text = "Move the playhead inside the selected clip to split it.";
-            return;
-        }
+        { StatusLabel.Text = "Move the playhead inside the selected clip to split it."; return; }
         var index = _clips.IndexOf(clip);
         var right = new MediaClip
         {
             DisplayName = clip.DisplayName + " (split)", SourcePath = clip.SourcePath, MediaType = clip.MediaType,
             StartSeconds = splitAt, EndSeconds = end, RotationDegrees = clip.RotationDegrees,
             CropX = clip.CropX, CropY = clip.CropY, CropWidth = clip.CropWidth, CropHeight = clip.CropHeight,
-            DurationText = clip.DurationText, ThumbnailPath = clip.ThumbnailPath
+            DurationText = clip.DurationText, ThumbnailPath = clip.ThumbnailPath, OverlayText = clip.OverlayText,
+            OverlayFontSize = clip.OverlayFontSize, TransitionType = clip.TransitionType, TransitionDuration = clip.TransitionDuration
         };
         clip.EndSeconds = splitAt;
         _clips.Insert(index + 1, right);
@@ -124,8 +118,7 @@ public partial class MainWindow : Window
     {
         if (TimelineGrid.SelectedItem is not MediaClip clip) return;
         var index = _clips.IndexOf(clip);
-        _clips.Remove(clip);
-        RefreshIndexes();
+        _clips.Remove(clip); RefreshIndexes();
         PreviewPlayer.Stop(); PreviewPlayer.Source = null;
         PreviewHint.Visibility = Visibility.Visible; SelectedClipLabel.Text = "No clip selected";
         TimelineGrid.SelectedIndex = Math.Min(index, _clips.Count - 1);
@@ -174,8 +167,8 @@ public partial class MainWindow : Window
                 {
                     Index = _clips.Count + 1, DisplayName = Path.GetFileName(item.SourcePath), SourcePath = item.SourcePath,
                     MediaType = isAudio ? "Audio" : "Video", StartSeconds = item.StartSeconds, EndSeconds = item.EndSeconds,
-                    RotationDegrees = item.RotationDegrees, CropX = item.CropX, CropY = item.CropY,
-                    CropWidth = item.CropWidth, CropHeight = item.CropHeight
+                    RotationDegrees = item.RotationDegrees, CropX = item.CropX, CropY = item.CropY, CropWidth = item.CropWidth, CropHeight = item.CropHeight,
+                    OverlayText = item.OverlayText, OverlayFontSize = item.OverlayFontSize, TransitionType = item.TransitionType, TransitionDuration = item.TransitionDuration
                 };
                 _clips.Add(clip);
                 if (!isAudio) _ = LoadThumbnailAsync(clip);
@@ -191,6 +184,7 @@ public partial class MainWindow : Window
 
     private void SaveProject_Click(object sender, RoutedEventArgs e) => SaveProject(saveAs: false);
     private void SaveProjectAs_Click(object sender, RoutedEventArgs e) => SaveProject(saveAs: true);
+
     private void SaveProject(bool saveAs)
     {
         if (saveAs || string.IsNullOrWhiteSpace(_projectPath))
@@ -203,8 +197,12 @@ public partial class MainWindow : Window
         var document = new ProjectDocument
         {
             MediaFiles = _clips.Select(c => c.SourcePath).ToList(),
-            Clips = _clips.Select(c => new ProjectClip { SourcePath = c.SourcePath, StartSeconds = c.StartSeconds, EndSeconds = c.EndSeconds,
-                RotationDegrees = c.RotationDegrees, CropX = c.CropX, CropY = c.CropY, CropWidth = c.CropWidth, CropHeight = c.CropHeight }).ToList(),
+            Clips = _clips.Select(c => new ProjectClip
+            {
+                SourcePath = c.SourcePath, StartSeconds = c.StartSeconds, EndSeconds = c.EndSeconds, RotationDegrees = c.RotationDegrees,
+                CropX = c.CropX, CropY = c.CropY, CropWidth = c.CropWidth, CropHeight = c.CropHeight,
+                OverlayText = c.OverlayText, OverlayFontSize = c.OverlayFontSize, TransitionType = c.TransitionType, TransitionDuration = c.TransitionDuration
+            }).ToList(),
             AspectRatioIndex = Math.Max(0, AspectRatioBox.SelectedIndex), ResolutionIndex = Math.Max(0, ResolutionBox.SelectedIndex)
         };
         try { File.WriteAllText(_projectPath!, JsonSerializer.Serialize(document, new JsonSerializerOptions { WriteIndented = true })); StatusLabel.Text = $"Saved project: {Path.GetFileName(_projectPath)}"; }
@@ -219,7 +217,8 @@ public partial class MainWindow : Window
         var dialog = new SaveFileDialog { Title = "Export MP4 video", Filter = "MP4 video|*.mp4", DefaultExt = ".mp4", AddExtension = true, FileName = "CutHere-Export.mp4", OverwritePrompt = true };
         if (dialog.ShowDialog(this) != true) return;
         var (width, height) = GetOutputSize();
-        var sources = _clips.Select(c => new ExportClip(c.SourcePath, c.StartSeconds, c.EndSeconds, c.RotationDegrees, c.CropX, c.CropY, c.CropWidth, c.CropHeight)).ToArray();
+        var sources = _clips.Select(c => new ExportClip(c.SourcePath, c.StartSeconds, c.EndSeconds, c.RotationDegrees, c.CropX, c.CropY, c.CropWidth, c.CropHeight,
+            c.OverlayText, c.OverlayFontSize, c.TransitionType, c.TransitionDuration)).ToArray();
         _exportCancellation = new CancellationTokenSource(); ExportButton.IsEnabled = false; CancelExportButton.IsEnabled = true;
         ExportProgress.Value = 0; ExportProgress.Visibility = Visibility.Visible;
         var progress = new Progress<double>(value => { ExportProgress.Value = value; StatusLabel.Text = $"Exporting MP4 · {value:0}%"; });

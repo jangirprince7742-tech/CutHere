@@ -1,13 +1,11 @@
 <Window x:Class="CutHere.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="CutHere" Height="850" Width="1400" MinHeight="680" MinWidth="1050"
+        Title="CutHere" Height="850" Width="1450" MinHeight="680" MinWidth="1050"
         Background="{StaticResource WindowBackground}"
         AllowDrop="True" PreviewDragOver="Window_PreviewDragOver" Drop="Window_Drop">
   <Grid Margin="12">
-    <Grid.RowDefinitions>
-      <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="300" /><RowDefinition Height="Auto" />
-    </Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="320" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
     <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,10">
       <TextBlock Text="CutHere" FontSize="25" FontWeight="Bold" VerticalAlignment="Center" Margin="4,0,18,0" />
       <Button Content="New" Click="NewProject_Click" /><Button Content="Open project" Click="OpenProject_Click" />
@@ -18,10 +16,8 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
       <Border Grid.Column="0" Background="Black" CornerRadius="8" Padding="8">
         <Grid>
-          <MediaElement x:Name="PreviewPlayer" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform"
-                        MediaOpened="PreviewPlayer_MediaOpened" MediaFailed="PreviewPlayer_MediaFailed" />
-          <TextBlock x:Name="PreviewHint" Text="Import media, then select a clip to preview" HorizontalAlignment="Center"
-                     VerticalAlignment="Center" Foreground="#AEB4C0" FontSize="16" IsHitTestVisible="False" />
+          <MediaElement x:Name="PreviewPlayer" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform" MediaOpened="PreviewPlayer_MediaOpened" MediaFailed="PreviewPlayer_MediaFailed" />
+          <TextBlock x:Name="PreviewHint" Text="Import media, then select a clip to preview" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#AEB4C0" FontSize="16" IsHitTestVisible="False" />
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,10">
             <Button Content="▶ Play" Click="Play_Click" /><Button Content="Ⅱ Pause" Click="Pause_Click" />
             <Button Content="Split at playhead" Click="SplitClip_Click" />
@@ -33,14 +29,12 @@
         <StackPanel>
           <TextBlock Text="Project settings" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,14" />
           <TextBlock Text="Canvas" Foreground="#AEB4C0" />
-          <ComboBox x:Name="AspectRatioBox" SelectedIndex="0" Margin="0,5,0,12" Padding="6">
-            <ComboBoxItem Content="Vertical · 9:16" /><ComboBoxItem Content="Square · 1:1" /><ComboBoxItem Content="Landscape · 16:9" />
-          </ComboBox>
+          <ComboBox x:Name="AspectRatioBox" SelectedIndex="0" Margin="0,5,0,12" Padding="6"><ComboBoxItem Content="Vertical · 9:16" /><ComboBoxItem Content="Square · 1:1" /><ComboBoxItem Content="Landscape · 16:9" /></ComboBox>
           <TextBlock Text="Output resolution" Foreground="#AEB4C0" />
           <ComboBox x:Name="ResolutionBox" SelectedIndex="1" Margin="0,5,0,12" Padding="6"><ComboBoxItem Content="720p" /><ComboBoxItem Content="1080p" /></ComboBox>
           <TextBlock Text="Current clip" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,8" />
           <TextBlock x:Name="SelectedClipLabel" Text="No clip selected" TextWrapping="Wrap" Foreground="#AEB4C0" />
-          <TextBlock Text="Use Split at playhead to divide a clip. Crop values are normalized source-frame fractions (0–1); set X/Y and width/height to crop before export." TextWrapping="Wrap" Foreground="#AEB4C0" Margin="0,18,0,0" />
+          <TextBlock Text="Set title text, font size, and Fade transition in the timeline. Fade currently fades to/from black at clip boundaries (not cross-dissolve)." TextWrapping="Wrap" Foreground="#AEB4C0" Margin="0,18,0,0" />
         </StackPanel>
       </Border>
     </Grid>
@@ -48,28 +42,27 @@
       <Grid>
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
         <DockPanel Grid.Row="0" Margin="2,0,2,6">
-          <TextBlock Text="Timeline · thumbnails, split, trim and crop" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button Content="↑ Move up" Click="MoveUp_Click" /><Button Content="↓ Move down" Click="MoveDown_Click" /><Button Content="Remove" Click="RemoveClip_Click" />
-          </StackPanel>
+          <TextBlock Text="Timeline · titles, transitions, split, trim and crop" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button Content="↑ Move up" Click="MoveUp_Click" /><Button Content="↓ Move down" Click="MoveDown_Click" /><Button Content="Remove" Click="RemoveClip_Click" /></StackPanel>
         </DockPanel>
-        <DataGrid x:Name="TimelineGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="False" SelectionMode="Single"
-                  SelectionChanged="TimelineGrid_SelectionChanged" Background="#1B1E25" Foreground="#F3F4F6"
-                  RowBackground="#252933" AlternatingRowBackground="#20242C" BorderBrush="#3B404B" GridLinesVisibility="Horizontal">
+        <DataGrid x:Name="TimelineGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="False" SelectionMode="Single" SelectionChanged="TimelineGrid_SelectionChanged"
+                  Background="#1B1E25" Foreground="#F3F4F6" RowBackground="#252933" AlternatingRowBackground="#20242C" BorderBrush="#3B404B" GridLinesVisibility="Horizontal">
           <DataGrid.Columns>
             <DataGridTextColumn Header="#" Binding="{Binding Index}" IsReadOnly="True" Width="40" />
-            <DataGridTemplateColumn Header="Thumb" IsReadOnly="True" Width="105"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-              <Image Source="{Binding ThumbnailPath}" Width="96" Height="54" Stretch="Uniform" />
-            </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-            <DataGridTextColumn Header="Media" Binding="{Binding DisplayName}" IsReadOnly="True" Width="1.5*" />
-            <DataGridTextColumn Header="Start" Binding="{Binding StartSeconds, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="65" />
-            <DataGridTextColumn Header="End (0=full)" Binding="{Binding EndSeconds, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="95" />
+            <DataGridTemplateColumn Header="Thumb" IsReadOnly="True" Width="105"><DataGridTemplateColumn.CellTemplate><DataTemplate><Image Source="{Binding ThumbnailPath}" Width="96" Height="54" Stretch="Uniform" /></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+            <DataGridTextColumn Header="Media" Binding="{Binding DisplayName}" IsReadOnly="True" Width="1.3*" />
+            <DataGridTextColumn Header="Start" Binding="{Binding StartSeconds, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="60" />
+            <DataGridTextColumn Header="End (0=full)" Binding="{Binding EndSeconds, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="90" />
             <DataGridTextColumn Header="Rotate°" Binding="{Binding RotationDegrees, UpdateSourceTrigger=LostFocus}" Width="65" />
-            <DataGridTextColumn Header="Crop X" Binding="{Binding CropX, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="65" />
-            <DataGridTextColumn Header="Crop Y" Binding="{Binding CropY, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="65" />
-            <DataGridTextColumn Header="Crop W" Binding="{Binding CropWidth, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="65" />
-            <DataGridTextColumn Header="Crop H" Binding="{Binding CropHeight, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="65" />
-            <DataGridTextColumn Header="Path" Binding="{Binding SourcePath}" IsReadOnly="True" Width="2*" />
+            <DataGridTextColumn Header="Crop X" Binding="{Binding CropX, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="60" />
+            <DataGridTextColumn Header="Crop Y" Binding="{Binding CropY, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="60" />
+            <DataGridTextColumn Header="Crop W" Binding="{Binding CropWidth, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="60" />
+            <DataGridTextColumn Header="Crop H" Binding="{Binding CropHeight, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="60" />
+            <DataGridTextColumn Header="Title overlay" Binding="{Binding OverlayText, UpdateSourceTrigger=LostFocus}" Width="1.5*" />
+            <DataGridTextColumn Header="Font" Binding="{Binding OverlayFontSize, UpdateSourceTrigger=LostFocus}" Width="55" />
+            <DataGridTextColumn Header="Transition (None/Fade)" Binding="{Binding TransitionType, UpdateSourceTrigger=LostFocus}" Width="125" />
+            <DataGridTextColumn Header="Fade sec" Binding="{Binding TransitionDuration, UpdateSourceTrigger=LostFocus, StringFormat=F2}" Width="70" />
+            <DataGridTextColumn Header="Path" Binding="{Binding SourcePath}" IsReadOnly="True" Width="1.5*" />
           </DataGrid.Columns>
         </DataGrid>
       </Grid>

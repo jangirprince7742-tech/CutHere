@@ -17,4 +17,9 @@ public sealed class MediaClip
     public double CropWidth { get; set; } = 1;
     public double CropHeight { get; set; } = 1;
     public string? ThumbnailPath { get; set; }
+    public string OverlayText { get; set; } = string.Empty;
+    public int OverlayFontSize { get; set; } = 48;
+    // Supported values: None, Fade. Fade transitions fade to/from black at clip boundaries.
+    public string TransitionType { get; set; } = "None";
+    public double TransitionDuration { get; set; } = 0.5;
 }

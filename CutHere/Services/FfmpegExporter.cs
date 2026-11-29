@@ -6,8 +6,19 @@ using System.Text.RegularExpressions;
 
 namespace CutHere.Services;
 
-public sealed record ExportClip(string SourcePath, double StartSeconds, double EndSeconds, int RotationDegrees,
-    double CropX = 0, double CropY = 0, double CropWidth = 1, double CropHeight = 1);
+public sealed record ExportClip(
+    string SourcePath,
+    double StartSeconds,
+    double EndSeconds,
+    int RotationDegrees,
+    double CropX = 0,
+    double CropY = 0,
+    double CropWidth = 1,
+    double CropHeight = 1,
+    string OverlayText = "",
+    int OverlayFontSize = 48,
+    string TransitionType = "None",
+    double TransitionDuration = 0.5);
 
 public sealed class FfmpegExporter
 {
@@ -41,15 +52,19 @@ public sealed class FfmpegExporter
             if (!double.IsFinite(start) || !double.IsFinite(end) || start >= end)
                 throw new InvalidDataException($"Invalid trim range for '{Path.GetFileName(clip.SourcePath)}'. End time must be greater than start time and within the clip duration.");
             ValidateCrop(clip);
+            var transition = clip.TransitionType.Equals("Fade", StringComparison.OrdinalIgnoreCase) ? "Fade" : "None";
+            if (!double.IsFinite(clip.TransitionDuration) || clip.TransitionDuration < 0)
+                throw new InvalidDataException("Transition duration must be a non-negative number of seconds.");
             media.Add(probed with
             {
                 StartSeconds = start,
                 Duration = TimeSpan.FromSeconds(end - start),
                 RotationDegrees = NormalizeRotation(clip.RotationDegrees),
-                CropX = clip.CropX,
-                CropY = clip.CropY,
-                CropWidth = clip.CropWidth,
-                CropHeight = clip.CropHeight
+                CropX = clip.CropX, CropY = clip.CropY, CropWidth = clip.CropWidth, CropHeight = clip.CropHeight,
+                OverlayText = clip.OverlayText ?? string.Empty,
+                OverlayFontSize = Math.Clamp(clip.OverlayFontSize, 12, 160),
+                TransitionType = transition,
+                TransitionDuration = clip.TransitionDuration
             });
         }
 
@@ -68,14 +83,18 @@ public sealed class FfmpegExporter
                 var item = media[index];
                 var segment = Path.Combine(tempDirectory, $"segment-{index:D5}.mp4");
                 segments.Add(segment);
-                var segmentDuration = item.Duration.TotalSeconds;
+                var duration = item.Duration.TotalSeconds;
                 var startSeconds = completedSeconds;
-                await RunFfmpegAsync(BuildSegmentArguments(item, segment, width, height), segmentDuration, time =>
+                var textFile = string.IsNullOrWhiteSpace(item.OverlayText) ? null : Path.Combine(tempDirectory, $"title-{index:D5}.txt");
+                if (textFile is not null)
+                    await File.WriteAllTextAsync(textFile, item.OverlayText, new System.Text.UTF8Encoding(false), cancellationToken);
+                await RunFfmpegAsync(BuildSegmentArguments(item, segment, width, height, textFile), duration, time =>
                 {
-                    progress?.Report(Math.Clamp((startSeconds + Math.Min(time, segmentDuration)) / totalDuration * 95d, 0, 95));
+                    progress?.Report(Math.Clamp((startSeconds + Math.Min(time, duration)) / totalDuration * 95d, 0, 95));
                 }, cancellationToken);
-                completedSeconds += segmentDuration;
+                completedSeconds += duration;
             }
+
             cancellationToken.ThrowIfCancellationRequested();
             var concatFile = Path.Combine(tempDirectory, "concat-list.txt");
             await File.WriteAllLinesAsync(concatFile, segments.Select(path => "file '" + EscapeConcatPath(path) + "'"), cancellationToken);
@@ -94,7 +113,7 @@ public sealed class FfmpegExporter
         }
     }
 
-    private static List<string> BuildSegmentArguments(MediaInfo media, string output, int width, int height)
+    private static List<string> BuildSegmentArguments(MediaInfo media, string output, int width, int height, string? textFile)
     {
         var args = new List<string> { "-hide_banner", "-y", "-i", media.Path, "-ss", FormatSeconds(media.StartSeconds) };
         if (!media.HasVideo)
@@ -110,24 +129,41 @@ public sealed class FfmpegExporter
             args.AddRange(["-map", "0:v:0", "-map", "1:a:0"]);
         }
 
+        var filters = new List<string>();
         if (media.HasVideo)
         {
-            var filters = new List<string>();
             if (media.CropWidth < 0.999999 || media.CropHeight < 0.999999 || media.CropX > 0 || media.CropY > 0)
                 filters.Add($"crop=iw*{FormatSeconds(media.CropWidth)}:ih*{FormatSeconds(media.CropHeight)}:iw*{FormatSeconds(media.CropX)}:ih*{FormatSeconds(media.CropY)}");
             filters.AddRange(media.RotationDegrees switch
             {
-                90 => ["transpose=clock"],
-                180 => ["hflip", "vflip"],
-                270 => ["transpose=cclock"],
-                _ => []
+                90 => ["transpose=clock"], 180 => ["hflip", "vflip"], 270 => ["transpose=cclock"], _ => []
             });
             filters.Add($"scale={width}:{height}:force_original_aspect_ratio=decrease");
             filters.Add($"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2");
             filters.Add("setsar=1");
-            args.AddRange(["-vf", string.Join(',', filters)]);
         }
-        args.AddRange(["-t", FormatSeconds(media.Duration.TotalSeconds), "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest", "-movflags", "+faststart", output]);
+
+        if (textFile is not null)
+        {
+            var font = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");
+            var fontOption = File.Exists(font) ? $"fontfile='{EscapeFilterPath(font)}':" : string.Empty;
+            filters.Add($"drawtext={fontOption}textfile='{EscapeFilterPath(textFile)}':fontcolor=white:fontsize={media.OverlayFontSize}:x=(w-text_w)/2:y=h*0.78:box=1:boxcolor=black@0.55:boxborderw=16:fix_bounds=1");
+        }
+        var fadeDuration = media.TransitionType == "Fade"
+            ? Math.Min(media.TransitionDuration, media.Duration.TotalSeconds / 2)
+            : 0;
+        if (fadeDuration > 0)
+        {
+            filters.Add($"fade=t=in:st=0:d={FormatSeconds(fadeDuration)}");
+            filters.Add($"fade=t=out:st={FormatSeconds(Math.Max(0, media.Duration.TotalSeconds - fadeDuration))}:d={FormatSeconds(fadeDuration)}");
+        }
+        if (filters.Count > 0)
+            args.AddRange(["-vf", string.Join(',', filters)]);
+        if (media.HasAudio && fadeDuration > 0)
+            args.AddRange(["-af", $"afade=t=in:st=0:d={FormatSeconds(fadeDuration)},afade=t=out:st={FormatSeconds(Math.Max(0, media.Duration.TotalSeconds - fadeDuration))}:d={FormatSeconds(fadeDuration)}"]);
+
+        args.AddRange(["-t", FormatSeconds(media.Duration.TotalSeconds), "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest", "-movflags", "+faststart", output]);
         return args;
     }
 
@@ -152,7 +188,7 @@ public sealed class FfmpegExporter
                 }
         if (duration <= TimeSpan.Zero || (!hasVideo && !hasAudio))
             throw new InvalidDataException($"'{Path.GetFileName(path)}' has no supported audio/video stream or a readable duration.");
-        return new MediaInfo(path, duration, hasVideo, hasAudio, 0, 0, 0, 0, 1, 1);
+        return new MediaInfo(path, duration, hasVideo, hasAudio, 0, 0, 0, 0, 1, 1, "", 48, "None", 0.5);
     }
 
     private async Task RunFfmpegAsync(IReadOnlyList<string> arguments, double duration, Action<double> onTime, CancellationToken cancellationToken)
@@ -217,12 +253,14 @@ public sealed class FfmpegExporter
         return value;
     }
 
+    private static string EscapeFilterPath(string path) => path.Replace('\\', '/').Replace(":", "\\:", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal);
     private static string FormatSeconds(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
     private static string EscapeConcatPath(string path) => path.Replace("'", "'\\''", StringComparison.Ordinal);
     private static string Tail(string value, int length) => value.Length <= length ? value : value[^length..];
     private static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     private static void TryDeleteDirectory(string path) { try { if (Directory.Exists(path)) Directory.Delete(path, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
 
-    private sealed record MediaInfo(string Path, TimeSpan Duration, bool HasVideo, bool HasAudio, double StartSeconds, int RotationDegrees, double CropX, double CropY, double CropWidth, double CropHeight);
+    private sealed record MediaInfo(string Path, TimeSpan Duration, bool HasVideo, bool HasAudio, double StartSeconds, int RotationDegrees,
+        double CropX, double CropY, double CropWidth, double CropHeight, string OverlayText, int OverlayFontSize, string TransitionType, double TransitionDuration);
     private sealed record ProcessResult(int ExitCode, string Output, string Error);
 }
