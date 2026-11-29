@@ -4,26 +4,28 @@ CutHere is a native Windows short-video editor starter built with C# and WPF (.N
 
 ## Current milestone
 
-- Import common video and audio files with a file picker or drag-and-drop; preview selected media.
-- Reorder/remove clips, split a clip at the preview playhead, and see cached video thumbnails.
-- Edit trim, rotation, normalized crop, per-clip title text/font size, and transition type/duration in the timeline grid.
-- Save/reopen `.cuthere` projects; older project files remain supported.
-- Export MP4 at 720p/1080p in 9:16, 1:1, or 16:9 using FFmpeg; export supports crop, rotation, titles, and fade effects.
-- See export progress and cancel an active export.
+- Import and preview common video/audio files; reorder, remove, and split clips at the preview playhead.
+- View cached thumbnails and edit trim, rotation, normalized crop, per-clip title, and fade effects.
+- Apply starter project templates for vertical social, square post, and landscape output.
+- Recover a local autosave snapshot after restarting; manual save writes a `.cuthere` project.
+- Import an SRT subtitle track and a voice-over audio file. Export muxes subtitles as an MP4 `mov_text` track and mixes voice-over with clip audio.
+- Export MP4 at 720p/1080p in 9:16, 1:1, or 16:9 with progress/cancellation.
 
-## Titles and transitions
+## Templates
 
-Titles are rendered near the lower center of each clip using FFmpeg `drawtext`, white text, and a semi-transparent dark box. Text is stored in a temporary UTF-8 file during export. Windows Arial is used when available. Set title text in the clip's `Title overlay` cell and font size in `Font`.
+The three starter templates set the canvas ratio and 1080p output and apply a short fade default to clips. They are editable starting points, not preset graphics or a full template marketplace.
 
-Set `Transition (None/Fade)` to `Fade` and adjust `Fade sec`. The current fade effect fades the clip video and audio in from black/silence and out to black/silence. It is not a cross-dissolve between adjacent clips.
+## Autosave
+
+Every minute, CutHere writes a recovery snapshot to `%LOCALAPPDATA%\\CutHere\\autosave.cuthere`. On next launch it offers to recover it. The snapshot references original media and assets by path; it does not duplicate those files. Manual project save clears the recovery snapshot.
+
+## Subtitles and voice-over
+
+Import an `.srt` file to mux it as a soft subtitle stream (`mov_text`) in the exported MP4. Subtitle cue times should already correspond to the final timeline. Import one audio file as a voice-over; it starts at the beginning and is mixed with the clip audio. This MVP does not provide waveform editing, recording, cue authoring, or per-clip voice-over placement.
 
 ## FFmpeg setup
 
-CutHere looks for `ffmpeg.exe` and `ffprobe.exe` beside the application executable, in an adjacent `tools` folder, or on `PATH`. The application does not currently bundle FFmpeg. Use an FFmpeg build with `drawtext` support for titles; check its licensing terms before distributing it.
-
-## Limitations
-
-This is an early MVP, not a finished video editor. Crop uses normalized numeric controls, not a drag-to-select overlay. Titles and transitions are per clip; graphical multi-track editing, cross-dissolves, transitions beyond fade-to/from-black, templates, autosave, subtitles, voice-over, and GPU-accelerated encoding are not included. Thumbnails require FFmpeg.
+CutHere looks for `ffmpeg.exe` and `ffprobe.exe` beside the application executable, in an adjacent `tools` folder, or on `PATH`. Use an FFmpeg build with `drawtext` support for titles. The app does not bundle FFmpeg; check FFmpeg licensing terms before redistribution.
 
 ## Requirements and run
 
@@ -32,13 +34,12 @@ This is an early MVP, not a finished video editor. Crop uses normalized numeric 
 - FFmpeg/FFprobe for export; FFmpeg for thumbnails
 
 ```powershell
-dotnet run --project .\CutHere\CutHere.csproj
+dotnet run --project .\\CutHere\\CutHere.csproj
+dotnet build .\\CutHere\\CutHere.csproj
 ```
 
-Build using Windows Developer PowerShell:
+Projects store media paths and edits, not copies of source assets. Keep the original media, subtitle, and voice-over files in place or relink them after moving.
 
-```powershell
-dotnet build .\CutHere\CutHere.csproj
-```
+## Current limitations
 
-Project files store original media paths and edits, not copies of media. Keep source files in place or re-import them if moved.
+This is an early MVP. Crop uses numeric normalized controls, transitions are fade-to/from-black (not cross-dissolves), and templates are simple presets. Autosave is a single local recovery snapshot. Subtitle timing is not adjusted automatically if trims or clip order change. Voice-over playback/edit controls are not provided.
